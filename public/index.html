@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ChessQL</title>
+<style>
+  :root { --bg:#0b0d10; --fg:#d7dde3; --dim:#6b7580; --acc:#f2c14e; --ok:#7bd88f; --err:#ff6b6b; --light:#2a2f36; --dark:#15181c; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  header { padding:14px 20px; border-bottom:1px solid #1e2329; display:flex; gap:16px; align-items:baseline }
+  header h1 { margin:0; font-size:16px; letter-spacing:.08em } header h1 span { color:var(--acc) }
+  header small { color:var(--dim) }
+  main { display:grid; grid-template-columns: 1fr 440px; gap:0; height:calc(100vh - 49px) }
+  @media (max-width:900px){ main{ grid-template-columns:1fr; height:auto } }
+  #left { display:flex; flex-direction:column; border-right:1px solid #1e2329; min-height:0 }
+  #log { flex:1; overflow:auto; padding:16px 20px }
+  .msg { margin:0 0 12px; white-space:pre-wrap; word-break:break-word }
+  .msg.user::before { content:"you  "; color:var(--dim) }
+  .msg.bot::before { content:"cql  "; color:var(--acc) }
+  .msg.sys { color:var(--dim) }
+  .msg.err { color:var(--err) }
+  .stmt { background:#111418; border:1px solid #242a31; border-left:3px solid var(--acc); padding:10px 12px; margin:8px 0 12px; white-space:pre-wrap }
+  .stmt .act { margin-top:8px; display:flex; gap:8px }
+  button { background:#161a1f; color:var(--fg); border:1px solid #2b323a; padding:6px 12px; font:inherit; cursor:pointer }
+  button.primary { border-color:var(--acc); color:var(--acc) }
+  button:disabled { opacity:.4; cursor:default }
+  form { display:flex; gap:8px; padding:12px 20px; border-top:1px solid #1e2329 }
+  input { flex:1; background:#0f1215; border:1px solid #242a31; color:var(--fg); padding:10px 12px; font:inherit; outline:none }
+  input:focus { border-color:var(--acc) }
+  #right { padding:20px; overflow:auto }
+  #board { display:grid; grid-template-columns:repeat(8, 1fr); width:100%; max-width:400px; aspect-ratio:1; border:1px solid #2b323a; user-select:none }
+  #board div { display:flex; align-items:center; justify-content:center; font-size:30px; line-height:1 }
+  #board .l { background:var(--light) } #board .d { background:var(--dark) }
+  #board .w { color:#f4efe2; text-shadow:0 0 2px #000 } #board .b { color:#2b2b2b; text-shadow:0 0 2px #888 }
+  #meta { margin-top:12px; color:var(--dim); min-height:3em; white-space:pre-wrap }
+  #tables { margin-top:20px } #tables h3 { margin:0 0 8px; font-size:12px; color:var(--dim); letter-spacing:.1em }
+  table { width:100%; border-collapse:collapse } td { padding:4px 6px; border-bottom:1px solid #1e2329; vertical-align:top }
+  td.n { color:var(--acc) } td.r { text-align:right; color:var(--dim) } a { color:var(--fg) }
+  #moves { margin-top:12px; color:var(--dim); font-size:12px; max-height:120px; overflow:auto; word-break:break-word }
+</style>
+</head>
+<body>
+<header><h1><span>Chess</span>QL</h1><small>SQL for chess games. INSERT your data as moves, SELECT it back. ~4 bits per move, on purpose.</small></header>
+<main>
+  <section id="left">
+    <div id="log">
+      <p class="msg sys">try: "store my todo: buy milk, fix the dragon fight" · "what do I have?" · "read todo back" · or type ChessQL directly, e.g. SHOW TABLES</p>
+    </div>
+    <form id="f"><input id="in" autocomplete="off" placeholder="talk to the archivist, or write ChessQL" autofocus /><button class="primary">send</button></form>
+  </section>
+  <aside id="right">
+    <div id="board"></div>
+    <div id="meta">idle</div>
+    <div id="moves"></div>
+    <div id="tables"><h3>TABLES</h3><table id="tbl"><tbody></tbody></table></div>
+  </aside>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const log = $("#log"), board = $("#board"), meta = $("#meta"), movesEl = $("#moves");
+const PIECES = { K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙",k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟" };
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+let history = []; // Anthropic messages
+let pending = null; // statement awaiting approval
+let animToken = 0;
+
+function renderFen(fen) {
+  const rows = fen.split(" ")[0].split("/");
+  board.innerHTML = "";
+  rows.forEach((row, r) => {
+    let c = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { for (let i = 0; i < +ch; i++) { addSq(r, c++, ""); } }
+      else { addSq(r, c++, ch); }
+    }
+  });
+}
+function addSq(r, c, p) {
+  const d = document.createElement("div");
+  d.className = ((r + c) % 2 ? "d" : "l") + (p ? (p === p.toUpperCase() ? " w" : " b") : "");
+  d.textContent = p ? PIECES[p] : "";
+  board.appendChild(d);
+}
+renderFen(START);
+
+async function animate(games, label) {
+  const my = ++animToken;
+  const totalPlies = games.reduce((n, g) => n + g.moves.length, 0);
+  const delay = Math.max(12, Math.min(90, 6000 / Math.max(1, totalPlies)));
+  for (const g of games) {
+    for (let i = 0; i < g.fens.length; i++) {
+      if (my !== animToken) return;
+      renderFen(g.fens[i]);
+      meta.textContent = `${label}\ngame ${g.index + 1}/${g.total} · move ${i}/${g.moves.length}` + (g.url ? `\n${g.url}` : "");
+      movesEl.textContent = g.moves.slice(0, i).join(" ");
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+}
+
+function add(cls, text) {
+  const p = document.createElement("p"); p.className = "msg " + cls; p.textContent = text; log.appendChild(p); log.scrollTop = log.scrollHeight; return p;
+}
+
+function proposeStatement(stmt, toolUseId) {
+  const box = document.createElement("div"); box.className = "stmt";
+  box.textContent = stmt;
+  const needsOk = /^\s*(insert|delete)/i.test(stmt) && !/^\s*explain/i.test(stmt);
+  const act = document.createElement("div"); act.className = "act";
+  const run = document.createElement("button"); run.className = "primary"; run.textContent = needsOk ? "approve & run" : "run";
+  const no = document.createElement("button"); no.textContent = "cancel";
+  act.append(run, no); box.appendChild(act); log.appendChild(box); log.scrollTop = log.scrollHeight;
+  pending = { stmt, toolUseId, box };
+  run.onclick = async () => { run.disabled = no.disabled = true; await execute(stmt, toolUseId); };
+  no.onclick = () => { run.disabled = no.disabled = true; add("sys", "cancelled"); if (toolUseId) toolResult(toolUseId, "user cancelled the statement"); pending = null; };
+  if (!needsOk) run.click();
+}
+
+async function toolResult(toolUseId, content) {
+  history.push({ role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content }] });
+  await chat(null);
+}
+
+async function execute(stmt, toolUseId) {
+  const r = await fetch("/api/chessql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ statement: stmt }) });
+  const j = await r.json();
+  if (!j.ok) { add("err", j.error); if (toolUseId) await toolResult(toolUseId, "error: " + j.error); return; }
+  add("sys", j.message);
+  if (j.data !== undefined) add("bot", j.data);
+  if (j.games) animate(j.games, j.kind === "select" ? "reading" : "writing");
+  if (j.rows && j.kind === "show") renderTables(j.rows); else refreshTables();
+  if (toolUseId) {
+    const summary = { message: j.message, data: j.data, rows: (j.rows || []).map((e) => ({ name: e.name, size: e.size, games: e.games.length, encrypted: e.encrypted })) };
+    await toolResult(toolUseId, JSON.stringify(summary));
+  }
+}
+
+async function chat(text) {
+  if (text !== null) history.push({ role: "user", content: text });
+  const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ history }) });
+  const j = await r.json();
+  if (!j.ok) { add("err", "agent: " + j.error); history.pop(); return; }
+  history.push({ role: "assistant", content: j.assistant });
+  if (j.text) add("bot", j.text);
+  if (j.statement) proposeStatement(j.statement, j.toolUseId);
+}
+
+function renderTables(rows) {
+  const tb = $("#tbl tbody"); tb.innerHTML = "";
+  for (const e of rows) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class="n">${e.name}${e.encrypted ? " 🔒" : ""}</td><td class="r">${e.size} B</td><td class="r">${e.games.length} game${e.games.length === 1 ? "" : "s"}</td><td>${e.games.map((g, i) => `<a href="${g.url}" target="_blank">${i + 1}</a>`).join(" ")}</td>`;
+    tb.appendChild(tr);
+  }
+  if (!rows.length) tb.innerHTML = `<tr><td class="r">empty</td></tr>`;
+}
+async function refreshTables() { const m = await (await fetch("/api/manifest")).json(); renderTables(Object.values(m.entries)); }
+refreshTables();
+
+$("#f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const v = $("#in").value.trim(); if (!v) return; $("#in").value = "";
+  add("user", v);
+  if (/^\s*(show|insert|select|delete|explain)\b/i.test(v)) proposeStatement(v, null);
+  else await chat(v);
+});
+</script>
+</body>
+</html>
