@@ -9,7 +9,15 @@ const app = new Hono();
 
 app.get("/api/manifest", async (c) => c.json(await loadManifest()));
 
-const PASSCODE = process.env.CHESSQL_PASSCODE;
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+// Passcode for INSERT/DELETE: env var, or a file next to the manifest so it never passes through a shell history or git.
+function readPasscode(): string | undefined {
+  if (process.env.CHESSQL_PASSCODE) return process.env.CHESSQL_PASSCODE;
+  try { return readFileSync(path.join(process.env.CHESSQL_DATA ?? "./data", "passcode"), "utf8").trim() || undefined; } catch { return undefined; }
+}
+const PASSCODE = readPasscode();
 
 app.get("/api/config", (c) => c.json({ passcode: !!PASSCODE }));
 
