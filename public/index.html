@@ -47,7 +47,7 @@
     <div id="log">
       <p class="msg sys">try: "store my todo: buy milk, fix the dragon fight" · "what do I have?" · "read todo back" · or type ChessQL directly, e.g. SHOW TABLES</p>
     </div>
-    <form id="f"><input id="in" autocomplete="off" placeholder="talk to the archivist, or write ChessQL" autofocus /><button class="primary">send</button></form>
+    <form id="f"><input id="in" autocomplete="off" placeholder="talk to the archivist, or write ChessQL" autofocus /><input id="pc" type="password" autocomplete="off" placeholder="passcode" style="flex:0 0 120px;display:none" /><button class="primary">send</button></form>
   </section>
   <aside id="right">
     <div id="board"></div>
@@ -123,9 +123,15 @@ async function toolResult(toolUseId, content) {
 }
 
 async function execute(stmt, toolUseId) {
-  const r = await fetch("/api/chessql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ statement: stmt }) });
+  const pc = $("#pc").value;
+  const r = await fetch("/api/chessql", { method: "POST", headers: { "content-type": "application/json", ...(pc ? { "x-chessql-passcode": pc } : {}) }, body: JSON.stringify({ statement: stmt }) });
   const j = await r.json();
-  if (!j.ok) { add("err", j.error); if (toolUseId) await toolResult(toolUseId, "error: " + j.error); return; }
+  if (!j.ok) {
+    add("err", j.error + (j.needPasscode ? " (type it in the passcode box and run again)" : ""));
+    if (j.needPasscode) { $("#pc").style.display = ""; $("#pc").focus(); }
+    if (toolUseId) await toolResult(toolUseId, "error: " + j.error);
+    return;
+  }
   add("sys", j.message);
   if (j.data !== undefined) add("bot", j.data);
   if (j.games) animate(j.games, j.kind === "select" ? "reading" : "writing");
@@ -157,6 +163,7 @@ function renderTables(rows) {
 }
 async function refreshTables() { const m = await (await fetch("/api/manifest")).json(); renderTables(Object.values(m.entries)); }
 refreshTables();
+fetch("/api/config").then((r) => r.json()).then((c) => { if (c.passcode) $("#pc").style.display = ""; });
 
 $("#f").addEventListener("submit", async (e) => {
   e.preventDefault();

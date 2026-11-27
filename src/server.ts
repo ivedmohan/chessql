@@ -9,10 +9,18 @@ const app = new Hono();
 
 app.get("/api/manifest", async (c) => c.json(await loadManifest()));
 
+const PASSCODE = process.env.CHESSQL_PASSCODE;
+
+app.get("/api/config", (c) => c.json({ passcode: !!PASSCODE }));
+
 app.post("/api/chessql", async (c) => {
   const { statement } = (await c.req.json()) as { statement: string };
   try {
     const st = parse(statement);
+    const isWrite = st.kind === "delete" || (st.kind === "insert" && !st.explain);
+    if (isWrite && PASSCODE && c.req.header("x-chessql-passcode") !== PASSCODE) {
+      return c.json({ ok: false, error: "passcode required for INSERT and DELETE", needPasscode: true }, 401);
+    }
     const result = await run(st);
     return c.json(result);
   } catch (e) {
