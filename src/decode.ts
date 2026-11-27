@@ -15,34 +15,22 @@ function idsFrom(input: string): string[] {
   return [...new Set(out)];
 }
 
-function tag(pgn: string, name: string): string | undefined {
-  return pgn.match(new RegExp(`\\[${name} "([^"]*)"\\]`))?.[1];
-}
-
 export async function decodeGames(input: string, passphrase?: string, vaultKey?: string) {
   let ids = idsFrom(input);
   if (!ids.length) throw new Error("paste a Lichess game link, e.g. https://lichess.org/game/ia5lQGLE");
 
-  const first = await exportPgn(ids[0]);
-  const name = (tag(first, "Black") ?? "unknown").trim();
-  const round = tag(first, "Round") ?? "1/1";
-  const total = Number(round.split("/")[1] ?? 1);
-
+  // Which note is this? Only the vault index knows; the PGN tags are blank on purpose.
   const manifest = await loadManifest();
-  const entry = manifest.entries[name];
-  // Multi-part note but only one link given: fill in from the manifest if we know it.
-  if (total > 1 && ids.length < total) {
-    if (entry && entry.games.length === total) ids = entry.games.map((g) => g.id);
-    else throw new Error(`this note has ${total} parts, paste all ${total} links`);
-  }
+  const entry = Object.values(manifest.entries).find((e) => e.games.some((g) => ids.includes(g.id)));
+  const name = entry?.name ?? "unknown";
+  if (entry && ids.length < entry.games.length) ids = entry.games.map((g) => g.id);
+  if (entry) ids = entry.games.map((g) => g.id).filter((id) => ids.includes(id));
 
   const parts: { k: number; moves: string[]; url: string }[] = [];
-  for (const id of ids) {
-    const pgn = id === ids[0] ? first : await exportPgn(id);
-    const k = Number((tag(pgn, "Round") ?? "1/1").split("/")[0]);
+  for (const [k, id] of ids.entries()) {
+    const pgn = await exportPgn(id);
     parts.push({ k, moves: movesFromPgn(pgn), url: `https://lichess.org/${id}` });
   }
-  parts.sort((a, b) => a.k - b.k);
 
   let bytes = decode(parts.map((p) => p.moves));
   const mode = entry ? (entry.cipher ?? (entry.encrypted ? "custom" : "none")) : "unknown";

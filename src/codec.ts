@@ -95,13 +95,13 @@ export function encode(data: Uint8Array, name = "chessql"): EncodedGame[] {
   }));
 }
 
-export function toPgn(moves: string[], index: number, total: number, name: string): string {
+// Tags say nothing. The vault index is the only thing that knows which game is which note.
+export function toPgn(moves: string[], _index: number, _total: number, _name: string): string {
   const tags = [
-    `[Event "chessql: ${name}"]`,
-    `[Site "https://github.com/ivedmohan/chessql"]`,
-    `[White "chessql"]`,
-    `[Black "${name}"]`,
-    `[Round "${index + 1}/${total}"]`,
+    `[Event "?"]`,
+    `[Site "?"]`,
+    `[White "Anonymous"]`,
+    `[Black "Anonymous"]`,
     `[Result "*"]`,
   ];
   const body: string[] = [];
