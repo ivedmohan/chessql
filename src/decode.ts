@@ -19,7 +19,7 @@ function tag(pgn: string, name: string): string | undefined {
   return pgn.match(new RegExp(`\\[${name} "([^"]*)"\\]`))?.[1];
 }
 
-export async function decodeGames(input: string, passphrase?: string) {
+export async function decodeGames(input: string, passphrase?: string, vaultKey?: string) {
   let ids = idsFrom(input);
   if (!ids.length) throw new Error("paste a Lichess game link, e.g. https://lichess.org/game/ia5lQGLE");
 
@@ -28,10 +28,10 @@ export async function decodeGames(input: string, passphrase?: string) {
   const round = tag(first, "Round") ?? "1/1";
   const total = Number(round.split("/")[1] ?? 1);
 
+  const manifest = await loadManifest();
+  const entry = manifest.entries[name];
   // Multi-part note but only one link given: fill in from the manifest if we know it.
   if (total > 1 && ids.length < total) {
-    const m = await loadManifest();
-    const entry = m.entries[name];
     if (entry && entry.games.length === total) ids = entry.games.map((g) => g.id);
     else throw new Error(`this note has ${total} parts, paste all ${total} links`);
   }
@@ -45,17 +45,23 @@ export async function decodeGames(input: string, passphrase?: string) {
   parts.sort((a, b) => a.k - b.k);
 
   let bytes = decode(parts.map((p) => p.moves));
-  let encrypted = false;
-  if (passphrase) {
-    try { bytes = decrypt(bytes, passphrase); encrypted = true; } catch { throw new Error("wrong passphrase"); }
+  const mode = entry ? (entry.cipher ?? (entry.encrypted ? "custom" : "none")) : "unknown";
+  const key = mode === "vault" ? vaultKey : mode === "custom" ? passphrase : (passphrase || vaultKey);
+  let encrypted = false, locked = false;
+  if (mode === "none") {
+    // plain, nothing to do
+  } else if (key) {
+    try { bytes = decrypt(bytes, key); encrypted = true; } catch { if (mode !== "unknown") throw new Error(mode === "vault" ? "wrong vault key" : "wrong passphrase"); }
+  } else if (mode !== "unknown") {
+    locked = true;
   }
   const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  const looksEncrypted = !passphrase && (text.includes("�") || /[\x00-\x08\x0E-\x1F]/.test(text));
+  const looksEncrypted = locked || (!encrypted && mode !== "none" && (text.includes("\uFFFD") || /[\x00-\x08\x0E-\x1F]/.test(text)));
 
   const views: DecodeView[] = parts.map((p, i) => {
     const c = new Chess(); const fens = [c.fen()];
     for (const mv of p.moves) { c.move(mv); fens.push(c.fen()); }
     return { index: i, total: parts.length, moves: p.moves, fens, url: p.url, name };
   });
-  return { name, bytes: bytes.length, text: looksEncrypted ? undefined : text, looksEncrypted, encrypted, games: views };
+  return { name, mode, bytes: bytes.length, text: looksEncrypted ? undefined : text, looksEncrypted, encrypted, games: views };
 }

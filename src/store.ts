@@ -7,7 +7,8 @@ export interface Entry {
   name: string;
   size: number;          // plaintext bytes
   sha256: string;        // of plaintext
-  encrypted: boolean;
+  encrypted: boolean;    // true unless cipher is "none"
+  cipher?: "none" | "vault" | "custom"; // vault = encrypted with the vault key, custom = ENCRYPT WITH
   games: { id: string; url: string; plies: number }[];
   created: string;
 }

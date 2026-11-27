@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { parse, run } from "./chessql.js";
+import { parse, run, NeedKey } from "./chessql.js";
 import { think, type Turn } from "./brain.js";
 import { loadManifest } from "./store.js";
 import { decodeGames } from "./decode.js";
@@ -26,13 +26,16 @@ app.post("/api/chessql", async (c) => {
   const { statement } = (await c.req.json()) as { statement: string };
   try {
     const st = parse(statement);
+    const given = c.req.header("x-chessql-passcode");
+    const hasKey = !!PASSCODE && given === PASSCODE;
     const isWrite = st.kind === "delete" || (st.kind === "insert" && !st.explain);
-    if (isWrite && PASSCODE && c.req.header("x-chessql-passcode") !== PASSCODE) {
-      return c.json({ ok: false, error: "passcode required for INSERT and DELETE", needPasscode: true }, 401);
+    if (isWrite && PASSCODE && !hasKey) {
+      return c.json({ ok: false, error: "vault key required for INSERT and DELETE", needPasscode: true }, 401);
     }
-    const result = await run(st);
+    const result = await run(st, { vaultKey: hasKey ? PASSCODE : undefined });
     return c.json(result);
   } catch (e) {
+    if (e instanceof NeedKey) return c.json({ ok: false, error: e.message + ", type the vault key", needPasscode: true }, 401);
     return c.json({ ok: false, error: (e as Error).message }, 400);
   }
 });
@@ -51,7 +54,9 @@ app.post("/api/chat", async (c) => {
 // Reveal: any Lichess link in, text out. No passcode, reading is free; the passphrase is the only secret.
 app.post("/api/decode", async (c) => {
   const { games, passphrase } = (await c.req.json()) as { games: string; passphrase?: string };
-  try { return c.json({ ok: true, ...(await decodeGames(games, passphrase || undefined)) }); }
+  const given = c.req.header("x-chessql-passcode");
+  const vaultKey = PASSCODE && given === PASSCODE ? PASSCODE : undefined;
+  try { return c.json({ ok: true, ...(await decodeGames(games, passphrase || undefined, vaultKey)) }); }
   catch (e) { return c.json({ ok: false, error: (e as Error).message }, 400); }
 });
 

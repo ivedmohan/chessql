@@ -1,8 +1,11 @@
 // ChessQL: a tiny SQL dialect over a chess vault.
 //
-//   SHOW TABLES
+//   SHOW TABLES  |  SELECT * FROM lichess
 //   INSERT INTO lichess (name, data) VALUES ('todo', 'buy milk') [ENCRYPT WITH 'pass']
 //   SELECT data FROM lichess WHERE name = 'todo' [DECRYPT WITH 'pass']
+//
+// Every INSERT is encrypted with the vault key (the passcode) unless ENCRYPT WITH
+// gives a note-specific passphrase. Reading an encrypted note needs the same key.
 //   EXPLAIN INSERT ...                      (dry run: games, plies, bits/move)
 //   DELETE FROM lichess WHERE name = 'todo' (forgets the entry; Lichess keeps the games)
 //
@@ -25,7 +28,7 @@ const unq = (s: string) => s.replace(/''/g, "'");
 export function parse(sql: string): Statement {
   const s = sql.trim().replace(/;$/, "").trim();
   let m: RegExpMatchArray | null;
-  if (/^show\s+tables$/i.test(s)) return { kind: "show" };
+  if (/^show\s+tables$/i.test(s) || /^select\s+\*\s+from\s+lichess$/i.test(s)) return { kind: "show" };
   if ((m = s.match(new RegExp(`^(explain\\s+)?insert\\s+into\\s+lichess\\s*\\(\\s*name\\s*,\\s*data\\s*\\)\\s*values\\s*\\(\\s*${STR}\\s*,\\s*${STR}\\s*\\)(?:\\s+encrypt\\s+with\\s+${STR})?$`, "is"))))
     return { kind: "insert", explain: !!m[1], name: unq(m[2]), data: unq(m[3]), passphrase: m[4] !== undefined ? unq(m[4]) : undefined };
   if ((m = s.match(new RegExp(`^select\\s+(?:data|\\*)\\s+from\\s+lichess\\s+where\\s+name\\s*=\\s*${STR}(?:\\s+decrypt\\s+with\\s+${STR})?$`, "is"))))
@@ -54,7 +57,11 @@ function fensFor(moves: string[]): string[] {
   return out;
 }
 
-export async function run(st: Statement): Promise<Result> {
+export interface Ctx { vaultKey?: string }
+
+export class NeedKey extends Error { needPasscode = true }
+
+export async function run(st: Statement, ctx: Ctx = {}): Promise<Result> {
   const manifest = await loadManifest();
 
   if (st.kind === "show") {
@@ -73,14 +80,16 @@ export async function run(st: Statement): Promise<Result> {
     if (manifest.entries[st.name] && !st.explain) throw new Error(`table ${st.name} already exists, DELETE it first`);
     let bytes: Uint8Array = new TextEncoder().encode(st.data);
     const plain = bytes;
-    if (st.passphrase) bytes = encrypt(bytes, st.passphrase);
+    const cipher: Entry["cipher"] = st.passphrase ? "custom" : ctx.vaultKey ? "vault" : "none";
+    const key = st.passphrase ?? ctx.vaultKey;
+    if (key) bytes = encrypt(bytes, key);
     const games = encode(bytes, st.name);
     const s = stats(games, bytes.length);
     const views: GameView[] = games.map((g) => ({ index: g.index, total: g.total, moves: g.moves, fens: fensFor(g.moves) }));
     if (st.explain) {
-      return { kind: "insert", ok: true, message: `would store ${plain.length} bytes${st.passphrase ? " (encrypted, " + bytes.length + " bytes)" : ""} as ${s.games} game(s), ${s.plies} moves, ${s.bitsPerMove.toFixed(2)} bits/move`, games: views, stats: s };
+      return { kind: "insert", ok: true, message: `would store ${plain.length} bytes${key ? " (encrypted, " + bytes.length + " bytes)" : ""} as ${s.games} game(s), ${s.plies} moves, ${s.bitsPerMove.toFixed(2)} bits/move`, games: views, stats: s };
     }
-    const entry: Entry = { name: st.name, size: plain.length, sha256: sha256(plain), encrypted: !!st.passphrase, games: [], created: new Date().toISOString() };
+    const entry: Entry = { name: st.name, size: plain.length, sha256: sha256(plain), encrypted: cipher !== "none", cipher, games: [], created: new Date().toISOString() };
     for (const g of games) {
       const imported = await importGame(g.pgn);
       entry.games.push({ id: imported.id, url: imported.url, plies: g.moves.length });
@@ -88,7 +97,7 @@ export async function run(st: Statement): Promise<Result> {
     }
     manifest.entries[st.name] = entry;
     await saveManifest(manifest);
-    return { kind: "insert", ok: true, message: `stored ${plain.length} bytes as ${s.games} game(s) on Lichess, ${s.plies} moves, ${s.bitsPerMove.toFixed(2)} bits/move`, games: views, stats: s, rows: [entry] };
+    return { kind: "insert", ok: true, message: `stored ${plain.length} bytes${cipher === "none" ? " in plain" : " encrypted"} as ${s.games} game(s) on Lichess, ${s.plies} moves, ${s.bitsPerMove.toFixed(2)} bits/move`, games: views, stats: s, rows: [entry] };
   }
 
   // select
@@ -103,9 +112,13 @@ export async function run(st: Statement): Promise<Result> {
     views.push({ index: i, total: entry.games.length, moves, fens: fensFor(moves), url: g.url });
   }
   let bytes = decode(movesPerGame);
-  if (entry.encrypted) {
-    if (!st.passphrase) throw new Error(`${st.name} is encrypted, add DECRYPT WITH '...'`);
-    bytes = decrypt(bytes, st.passphrase);
+  const mode = entry.cipher ?? (entry.encrypted ? "custom" : "none");
+  if (mode === "custom") {
+    if (!st.passphrase) throw new Error(`${st.name} has its own passphrase, add DECRYPT WITH '...'`);
+    try { bytes = decrypt(bytes, st.passphrase); } catch { throw new Error("wrong passphrase"); }
+  } else if (mode === "vault") {
+    if (!ctx.vaultKey) throw new NeedKey(`${st.name} is locked with the vault key`);
+    try { bytes = decrypt(bytes, ctx.vaultKey); } catch { throw new Error("wrong vault key"); }
   }
   const ok = sha256(bytes) === entry.sha256;
   if (!ok) throw new Error("checksum mismatch after decoding");

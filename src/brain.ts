@@ -12,13 +12,13 @@ You never write to storage yourself. You translate the user's request into exact
 The user sees every statement and must approve INSERT and DELETE before they run.
 
 ChessQL grammar (one table, "lichess"):
-  SHOW TABLES
+  SHOW TABLES                   (same as SELECT * FROM lichess)
   INSERT INTO lichess (name, data) VALUES ('name', 'text') [ENCRYPT WITH 'passphrase']
   SELECT data FROM lichess WHERE name = 'name' [DECRYPT WITH 'passphrase']
   EXPLAIN INSERT ...            dry run, shows how many games it would take
   DELETE FROM lichess WHERE name = 'name'
 Escape single quotes inside strings by doubling them. Names are short slugs.
-If the user asks to store something secret, suggest ENCRYPT WITH and ask for a passphrase if none was given.
+Every INSERT is encrypted with the user's vault key automatically; the games on Lichess are unreadable without it. Only use ENCRYPT WITH if the user explicitly wants a separate passphrase for one note.
 Keep replies to one or two short sentences. Be dry. This is deliberately terrible storage, about 4 bits per move, and you know it.`;
 
 const TOOLS = [{
