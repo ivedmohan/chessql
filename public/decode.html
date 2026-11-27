@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ChessQL · decode</title>
+<style>
+  :root { --bg:#0b0d10; --fg:#d7dde3; --dim:#6b7580; --acc:#f2c14e; --err:#ff6b6b; --light:#2a2f36; --dark:#15181c; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  header { padding:14px 20px; border-bottom:1px solid #1e2329; display:flex; gap:16px; align-items:baseline }
+  header h1 { margin:0; font-size:16px; letter-spacing:.08em } header h1 span { color:var(--acc) }
+  header a { margin-left:auto; color:var(--acc); text-decoration:none }
+  main { max-width:960px; margin:0 auto; padding:24px 20px; display:grid; grid-template-columns:400px 1fr; gap:28px }
+  @media (max-width:860px){ main{ grid-template-columns:1fr } }
+  form { grid-column:1 / -1; display:flex; gap:8px; flex-wrap:wrap }
+  input { background:#0f1215; border:1px solid #242a31; color:var(--fg); padding:10px 12px; font:inherit; outline:none }
+  input:focus { border-color:var(--acc) }
+  #link { flex:1; min-width:260px } #pass { flex:0 0 180px }
+  button { background:#161a1f; color:var(--acc); border:1px solid var(--acc); padding:8px 14px; font:inherit; cursor:pointer }
+  #board { display:grid; grid-template-columns:repeat(8,1fr); width:100%; max-width:400px; aspect-ratio:1; border:1px solid #2b323a; user-select:none }
+  #board div { display:flex; align-items:center; justify-content:center; font-size:30px; line-height:1 }
+  #board .l { background:var(--light) } #board .d { background:var(--dark) }
+  #board .w { color:#f4efe2; text-shadow:0 0 2px #000 } #board .b { color:#2b2b2b; text-shadow:0 0 2px #888 }
+  #meta { margin-top:10px; color:var(--dim); white-space:pre-wrap; min-height:3em }
+  #out h2 { margin:0 0 6px; font-size:12px; color:var(--dim); letter-spacing:.1em }
+  #text { background:#111418; border:1px solid #242a31; border-left:3px solid var(--acc); padding:14px 16px; min-height:120px; white-space:pre-wrap; word-break:break-word; font-size:16px }
+  #text.locked { color:var(--dim); border-left-color:#444 }
+  .err { color:var(--err) }
+  #moves { margin-top:12px; color:var(--dim); font-size:12px; max-height:110px; overflow:auto; word-break:break-word }
+  p.hint { grid-column:1 / -1; color:var(--dim); margin:0 }
+</style>
+</head>
+<body>
+<header><h1><span>Chess</span>QL · decode</h1><a href="/">← archivist</a></header>
+<main>
+  <p class="hint">Paste any ChessQL game from Lichess. It looks like chess. It isn't.</p>
+  <form id="f">
+    <input id="link" placeholder="https://lichess.org/game/ia5lQGLE" autofocus />
+    <input id="pass" type="password" placeholder="passphrase, if encrypted" autocomplete="off" />
+    <button>decode</button>
+  </form>
+  <div>
+    <div id="board"></div>
+    <div id="meta">waiting for a game</div>
+    <div id="moves"></div>
+  </div>
+  <div id="out">
+    <h2>WHAT THE GAME SAYS</h2>
+    <div id="text">…</div>
+  </div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const board = $("#board"), meta = $("#meta"), movesEl = $("#moves"), text = $("#text");
+const PIECES = { K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙",k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟" };
+let animToken = 0;
+function renderFen(fen) {
+  board.innerHTML = "";
+  fen.split(" ")[0].split("/").forEach((row, r) => {
+    let c = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { for (let i = 0; i < +ch; i++) sq(r, c++, ""); } else sq(r, c++, ch);
+    }
+  });
+}
+function sq(r, c, p) {
+  const d = document.createElement("div");
+  d.className = ((r + c) % 2 ? "d" : "l") + (p ? (p === p.toUpperCase() ? " w" : " b") : "");
+  d.textContent = p ? PIECES[p] : ""; board.appendChild(d);
+}
+renderFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+
+async function play(games, reveal) {
+  const my = ++animToken;
+  const total = games.reduce((n, g) => n + g.moves.length, 0);
+  const delay = Math.max(14, Math.min(80, 5000 / Math.max(1, total)));
+  let done = 0;
+  for (const g of games) {
+    for (let i = 0; i < g.fens.length; i++) {
+      if (my !== animToken) return;
+      renderFen(g.fens[i]);
+      meta.textContent = `${g.name}\ngame ${g.index + 1}/${g.total} · move ${i}/${g.moves.length}\n${g.url}`;
+      movesEl.textContent = g.moves.slice(0, i).join(" ");
+      if (reveal !== undefined) { done = Math.min(reveal.length, Math.floor((done + 1))); text.textContent = reveal.slice(0, Math.floor(reveal.length * (++done) / (total + games.length))) || "…"; }
+      await new Promise((r) => setTimeout(r, delay));
+    }
+  }
+  if (reveal !== undefined) text.textContent = reveal;
+}
+
+$("#f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  text.className = ""; text.textContent = "reading the game…";
+  const r = await fetch("/api/decode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ games: $("#link").value, passphrase: $("#pass").value }) });
+  const j = await r.json();
+  if (!j.ok) { text.className = "err"; text.textContent = j.error; return; }
+  if (j.looksEncrypted) { text.className = "locked"; text.textContent = `${j.bytes} bytes of something, but it's encrypted. Type the passphrase.`; play(j.games); return; }
+  play(j.games, j.text);
+});
+const q = new URLSearchParams(location.search).get("g");
+if (q) { $("#link").value = q; $("#f").requestSubmit(); }
+</script>
+</body>
+</html>

@@ -41,13 +41,13 @@
 </style>
 </head>
 <body>
-<header><h1><span>Chess</span>QL</h1><small>SQL for chess games. INSERT your data as moves, SELECT it back. ~4 bits per move, on purpose.</small></header>
+<header><h1><span>Chess</span>QL</h1><small>SQL for chess games. INSERT your data as moves, SELECT it back. ~4 bits per move, on purpose.</small><a href="/decode.html" style="margin-left:auto;color:var(--acc);text-decoration:none">decode a game →</a></header>
 <main>
   <section id="left">
     <div id="log">
       <p class="msg sys">try: "store my todo: buy milk, fix the dragon fight" · "what do I have?" · "read todo back" · or type ChessQL directly, e.g. SHOW TABLES</p>
     </div>
-    <form id="f"><input id="in" autocomplete="off" placeholder="talk to the archivist, or write ChessQL" autofocus /><input id="pc" type="password" autocomplete="off" placeholder="passcode" style="flex:0 0 120px;display:none" /><button class="primary">send</button></form>
+    <form id="f"><input id="in" autocomplete="off" placeholder="talk to the archivist, or write ChessQL" autofocus /><input id="pc" type="password" autocomplete="off" placeholder="write passcode" title="Needed only to store or delete. Reading is free. Ask the owner." style="flex:0 0 140px;display:none" /><button class="primary">send</button></form>
   </section>
   <aside id="right">
     <div id="board"></div>

@@ -4,6 +4,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { parse, run } from "./chessql.js";
 import { think, type Turn } from "./brain.js";
 import { loadManifest } from "./store.js";
+import { decodeGames } from "./decode.js";
 
 const app = new Hono();
 
@@ -45,6 +46,13 @@ app.post("/api/chat", async (c) => {
   } catch (e) {
     return c.json({ ok: false, error: (e as Error).message }, 502);
   }
+});
+
+// Reveal: any Lichess link in, text out. No passcode, reading is free; the passphrase is the only secret.
+app.post("/api/decode", async (c) => {
+  const { games, passphrase } = (await c.req.json()) as { games: string; passphrase?: string };
+  try { return c.json({ ok: true, ...(await decodeGames(games, passphrase || undefined)) }); }
+  catch (e) { return c.json({ ok: false, error: (e as Error).message }, 400); }
 });
 
 app.get("/healthz", (c) => c.text("ok"));
